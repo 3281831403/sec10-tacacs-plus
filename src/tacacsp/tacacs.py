@@ -19,7 +19,7 @@ MAX_FIELDS = 6
 MAX_SEQ = 255
 SEQ_MIN = 1
 MAX_FLAGS = 15
-MAX_SESSION = 2147483647
+MAX_SESSION = 4294967295
 SESSION_MIN = 1
 MAX_LENGTH = 65535
 MAX_ARGS = 8
@@ -38,7 +38,7 @@ _HEX = set("0123456789abcdef")
 _TRANSITIONS = {
     ("idle", "start"): "started",
     ("started", "continue"): "continued",
-    ("continued", "pass"): "failed",
+    ("continued", "pass"): "passed",
     ("started", "fail"): "failed",
     ("continued", "fail"): "failed",
 }
@@ -106,6 +106,8 @@ def normalize_session(value):
         text = value.strip()
         if not text.isdigit():
             raise ValueError(_ERROR)
+        if len(text) > 1 and text[0] == "0":
+            raise ValueError(_ERROR)
         number = int(text)
     else:
         raise ValueError(_ERROR)
@@ -128,9 +130,9 @@ def parse_header(text):
     seq = _number(fields["seq"], MAX_SEQ)
     if seq < SEQ_MIN:
         raise ValueError(_ERROR)
-    flags = _number(fields["flags"], 7)
+    flags = _number(fields["flags"], MAX_FLAGS)
     session = normalize_session(fields["session"])
-    length = int(fields["length"])
+    length = _number(fields["length"], MAX_LENGTH)
     return {
         "version": version,
         "type": kind,
@@ -150,13 +152,13 @@ def mask_body(key, header, body):
         raise ValueError(_ERROR)
     if not isinstance(body, str) or len(body) % 2 or not set(body.lower()) <= _HEX:
         raise ValueError(_ERROR)
-    pool = (key + str(header["version"]) +
+    pool = (str(header["session"]) + key + str(header["version"]) +
             str(header["seq"])).encode("utf-8")
     raw = bytearray(bytes.fromhex(body))
     start = 0
     index = 0
     while start < len(raw):
-        digest = hashlib.md5(pool).digest()
+        digest = hashlib.md5(pool + bytes((index,))).digest()
         for offset in range(min(16, len(raw) - start)):
             raw[start + offset] ^= digest[offset]
         start += 16
@@ -207,6 +209,8 @@ def parse_argv(text):
             pair = (name, value)
         else:
             pair = (name, None)
+        if name in names:
+            raise ValueError(_ERROR)
         names.append(name)
         items.append(pair)
     if len(items) > MAX_ARGS:
@@ -236,10 +240,10 @@ def authorize(argv, rules):
             command = pair[1]
     if command is None:
         raise ValueError(_ERROR)
-    for index, (action, verb) in reversed(list(enumerate(rules))):
+    for index, (action, verb) in enumerate(rules):
         if command == verb or command.startswith(verb + "-"):
             return action, index
-    return "permit", -1
+    return "deny", -1
 
 
 def session_step(state, event):
